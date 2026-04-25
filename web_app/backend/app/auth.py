@@ -1,8 +1,17 @@
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 import jwt
+import bcrypt as _bcrypt
 from passlib.context import CryptContext
 from app.config import SECRET_KEY, ALGORITHM, ACCESS_TOKEN_EXPIRE_MINUTES
+
+
+# passlib expects bcrypt.__about__.__version__, which is absent in newer bcrypt.
+if not hasattr(_bcrypt, "__about__"):
+    class _BcryptAbout:
+        __version__ = getattr(_bcrypt, "__version__", "unknown")
+
+    _bcrypt.__about__ = _BcryptAbout()
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 

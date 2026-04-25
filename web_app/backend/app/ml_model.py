@@ -3,6 +3,7 @@ import numpy as np
 import tensorflow as tf
 from tensorflow.keras.models import model_from_json
 import os
+import json
 from app.config import MODEL_DIR, PIXEL_SPACING_CM, SUBTYPE_MODEL_JSON, SUBTYPE_WEIGHTS_H5
 import logging
 
@@ -28,10 +29,7 @@ class TumorDetectionModel:
             if os.path.exists(classification_json_path) and os.path.exists(classification_weights_path):
                 with open(classification_json_path, 'r') as json_file:
                     loaded_model_json = json_file.read()
-                    self.classification_model = model_from_json(
-                        loaded_model_json,
-                        custom_objects={"Sequential": tf.keras.Sequential}
-                    )
+                    self.classification_model = self._load_legacy_json_model(loaded_model_json)
                 self.classification_model.load_weights(classification_weights_path)
                 self.classification_model.make_predict_function()
                 logger.info("Classification model loaded successfully")
@@ -43,10 +41,7 @@ class TumorDetectionModel:
             if os.path.exists(segmentation_json_path) and os.path.exists(segmentation_weights_path):
                 with open(segmentation_json_path, 'r') as json_file:
                     loaded_model_json = json_file.read()
-                    self.segmentation_model = model_from_json(
-                        loaded_model_json,
-                        custom_objects={"Model": tf.keras.Model}
-                    )
+                    self.segmentation_model = self._load_legacy_json_model(loaded_model_json)
                 self.segmentation_model.load_weights(segmentation_weights_path)
                 self.segmentation_model.make_predict_function()
                 logger.info("Segmentation model loaded successfully")
@@ -63,10 +58,7 @@ class TumorDetectionModel:
                 logger.info("Loading subtype model...")
                 with open(subtype_json_path, 'r') as json_file:
                     loaded_model_json = json_file.read()
-                self.subtype_model = model_from_json(
-                    loaded_model_json,
-                    custom_objects={"Sequential": tf.keras.Sequential}
-                )
+                self.subtype_model = self._load_legacy_json_model(loaded_model_json)
                 self.subtype_model.load_weights(subtype_weights_path)
                 self.subtype_model.make_predict_function()
                 logger.info("✅ Subtype model loaded successfully!")
@@ -76,6 +68,41 @@ class TumorDetectionModel:
             logger.error(f"Error loading models: {str(e)}")
             import traceback
             logger.error(f"Traceback: {traceback.format_exc()}")
+
+    def _load_legacy_json_model(self, model_json: str):
+        """Load old Keras JSON models by normalizing input-layer metadata for Keras 3."""
+        model_config = json.loads(model_json)
+
+        if model_config.get("class_name") == "Sequential":
+            layers = model_config.get("config", {}).get("layers", [])
+            if layers:
+                first_layer = layers[0]
+                first_layer_config = first_layer.get("config", {})
+                batch_input_shape = first_layer_config.pop("batch_input_shape", None)
+
+                # Keras 2.x often stored batch_input_shape in the first Conv2D layer.
+                # Keras 3 expects an explicit InputLayer instead.
+                if batch_input_shape and first_layer.get("class_name") != "InputLayer":
+                    if isinstance(batch_input_shape, list) and len(batch_input_shape) >= 2:
+                        input_shape = batch_input_shape[1:]
+                        input_layer = {
+                            "class_name": "InputLayer",
+                            "config": {
+                                "batch_input_shape": [None] + input_shape,
+                                "dtype": "float32",
+                                "sparse": False,
+                                "name": "input_legacy"
+                            }
+                        }
+                        layers.insert(0, input_layer)
+
+        return model_from_json(
+            json.dumps(model_config),
+            custom_objects={
+                "Sequential": tf.keras.Sequential,
+                "Model": tf.keras.Model,
+            },
+        )
     
     def preprocess_image(self, image_path: str, target_size: int = 64) -> np.ndarray:
         """Preprocess image for classification"""
